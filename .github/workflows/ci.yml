@@ -29,6 +29,27 @@ jobs:
             adwaita-icon-theme desktop-file-utils appstream keepassxc gnome-keyring dbus python3-cryptography
       - name: Get Bitwarden's and 1Password's programs
         run: scripts/get-programs.sh x86_64 "$RUNNER_TEMP/programs"
+      - name: Show the questions of op
+        run: |
+          cat > "$RUNNER_TEMP/ask.py" <<'END'
+          import os, pty, select, subprocess, sys, tempfile, time
+          for address in ["passwords-test.1password.com", "passwords-test.invalid"]:
+              home = tempfile.mkdtemp()
+              env = dict(PATH="/usr/bin:/bin", HOME=home, TERM="xterm", OP_CACHE="false", OP_BIOMETRIC_UNLOCK_ENABLED="false", XDG_RUNTIME_DIR=home, HTTPS_PROXY="http://127.0.0.1:1")
+              ours, theirs = pty.openpty()
+              args = [sys.argv[1], "account", "add", "--signin", "--address", address, "--email", "sam@example.org", "--config", home]
+              child = subprocess.Popen(args, env=env, stdin=theirs, stderr=theirs, stdout=subprocess.PIPE, start_new_session=True)
+              os.close(theirs)
+              answers = ["A3-AAAAAA-AAAAAA-AAAAA-AAAAA-AAAAA-AAAAA\r", "made up\r"]
+              end = time.time() + 20
+              while time.time() < end:
+                  if select.select([ours], [], [], 2)[0]:
+                      try: print(repr(os.read(ours, 4096)))
+                      except OSError: break
+                  elif answers: os.write(ours, answers.pop(0).encode())
+              child.kill(); print(child.wait(), child.stdout.read(), os.listdir(home))
+          END
+          timeout 60 python3 "$RUNNER_TEMP/ask.py" "$RUNNER_TEMP/programs/op" || true
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked

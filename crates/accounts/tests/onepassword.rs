@@ -1,5 +1,5 @@
 //! 1Password against a stand-in for its `op`. With `NEED_OP`, the path of the real one, that has to
-//! ask the same questions. It is given an address that doesn't exist, so it talks to nobody.
+//! ask the same questions. It gets a proxy that isn't there, so it talks to nobody.
 
 mod common;
 
@@ -19,6 +19,7 @@ fn service() -> OnePassword {
     let program = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/op").into();
     OnePassword {
         program: Some(program),
+        ..OnePassword::default()
     }
 }
 
@@ -123,16 +124,22 @@ fn the_real_program_asks_the_same() {
     let folder = folder();
     let service = OnePassword {
         program: Some(program.into()),
+        env: ["HTTPS_PROXY", "https_proxy"]
+            .map(|name| (name.to_owned(), "http://127.0.0.1:1".to_owned()))
+            .into(),
     };
     let mut signing = service.sign_in(Box::new(Kept::new(folder.path())));
-    let key = "A3-AAAAAA-AAAAAA-AAAAA-AAAAA-AAAAA-AAAAA";
-    let typed = [
-        ("address", "passwords-test.invalid"),
-        ("email", "sam@example.org"),
-        ("key", key),
-        ("password", PASSWORD),
-    ];
+    let typed = |address: &str| {
+        answer(&[
+            ("address", address),
+            ("email", "sam@example.org"),
+            ("key", "A3-AAAAAA-AAAAAA-AAAAA-AAAAA-AAAAA-AAAAA"),
+            ("password", PASSWORD),
+        ])
+    };
+    let problem = refused(signing.answer(typed("passwords-test.invalid")));
+    assert_eq!(problem.field.as_deref(), Some("address"), "{problem}");
     // Both questions came in this order, or it would end with what `op` said instead.
-    let problem = refused(signing.answer(answer(&typed)));
-    assert_eq!(problem.why, Why::Offline, "{problem}");
+    let problem = refused(signing.answer(typed("passwords-test.1password.com")));
+    assert!(problem.says.contains("can’t be reached"), "{problem}");
 }

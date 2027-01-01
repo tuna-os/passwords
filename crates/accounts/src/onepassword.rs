@@ -30,6 +30,8 @@ const SESSION: Duration = Duration::from_secs(29 * 60);
 pub struct OnePassword {
     /// Where `op` is, if it isn't where it is usually.
     pub program: Option<PathBuf>,
+    /// More of its environment, for tests.
+    pub env: Vec<(String, String)>,
 }
 
 impl OnePassword {
@@ -44,6 +46,9 @@ impl OnePassword {
         program.set("OP_CACHE", "false");
         program.set("OP_BIOMETRIC_UNLOCK_ENABLED", "false");
         program.set("XDG_RUNTIME_DIR", &folder);
+        for (name, value) in &self.env {
+            program.set(name, value);
+        }
         Ok(Vault {
             program,
             config: folder.join("config"),
@@ -347,7 +352,13 @@ impl Signing {
             email,
         ];
         let mut talk = vault.program.talk(&vault.with(&args))?;
-        hear(&mut talk, KEY)?;
+        hear(&mut talk, KEY).map_err(|problem| match problem.says.contains("sign-in address") {
+            true if problem.why != Why::Offline => wrong(
+                "This isn’t an address of 1Password. It looks like my.1password.com.",
+                "address",
+            ),
+            _ => problem,
+        })?;
         talk.say(key)?;
         hear(&mut talk, PASSWORD)?;
         talk.say(password)?;

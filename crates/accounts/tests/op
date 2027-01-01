@@ -1,0 +1,31 @@
+#!/bin/sh
+# A stand-in for 1Password's `op`, with the questions and the JSON of its documentation. The Secret
+# Key is A3-TEST, the password "correct horse battery", the code 123456. code@ has two steps.
+set -eu
+args="$*" config=
+while [ $# -gt 0 ]; do [ "$1" = --config ] && config=$2; [ "$1" = --email ] && email=$2; shift; done
+fail() { echo "[ERROR] 2027/01/01 12:00:00 $1" >&2; exit 1; }
+ask() { printf '%s' "$1" >&2; read -r typed </dev/tty; echo >&2; }
+[ "$OP_BIOMETRIC_UNLOCK_ENABLED$OP_CACHE" = falsefalse ] || fail "it would ask the app"
+[ "$(stat -c %a "$config")" = 700 ] || fail "others can read the folder"
+enter() {
+    ask "Enter the password for $1 at my.1password.com: "
+    [ "$typed" = "correct horse battery" ] || fail "401: Unauthorized"
+    case $1 in code@*) ask "Enter your six-digit authentication code: "; [ "$typed" = 123456 ] || fail "401: Unauthorized" ;; esac
+}
+token() { echo 'export OP_SESSION_USER="tok-1"'; echo "# This command is meant to be used with your shell's eval function."; }
+signed_in() { grep -q A3-TEST "$config/config" || fail "no account"; [ "${OP_SESSION_USER-}" = tok-1 ] || fail "You are not currently signed in."; }
+case $args in
+"account add --signin"*)
+    ask "Enter the Secret Key for $email on my.1password.com: "; key=$typed
+    enter "$email"
+    [ "$key" = A3-TEST ] || fail "401: Unauthorized"
+    echo "{\"email\":\"$email\",\"secretKey\":\"$key\"}" >"$config/config"; token ;;
+signin*) email=$(sed 's/.*"email":"\([^"]*\).*/\1/' "$config/config"); enter "$email"; token ;;
+signout*) signed_in ;;
+"item list"*) signed_in
+    echo '[{"id":"abc","title":"GitHub","version":1,"vault":{"id":"v","name":"Private"},"category":"LOGIN","additional_information":"octocat","urls":[{"label":"website","primary":true,"href":"https://github.com"}]},{"id":"def","title":"Door","vault":{"id":"v","name":"Private"},"category":"SECURE_NOTE"}]' ;;
+"item get abc"*) signed_in
+    echo '{"id":"abc","title":"GitHub","urls":[{"href":"https://github.com"}],"fields":[{"id":"username","type":"STRING","purpose":"USERNAME","label":"username","value":"octocat"},{"id":"password","type":"CONCEALED","purpose":"PASSWORD","label":"password","value":"hunter,\"2"},{"id":"notesPlain","type":"STRING","purpose":"NOTES","label":"notesPlain","value":"Ask Sam."},{"id":"TOTP_1","type":"OTP","label":"one-time password","value":"otpauth://totp/x?secret=JBSWY3DPEHPK3PXP","totp":"654321"},{"id":"x1","type":"CONCEALED","label":"recovery","value":"r-1"},{"id":"x2","type":"STRING","label":"empty"}]}' ;;
+*) fail "unknown command" ;;
+esac

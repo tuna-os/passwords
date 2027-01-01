@@ -26,12 +26,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libglib2.0-dev libdbus-1-dev libwayland-dev \
             libxkbcommon-dev libfontconfig-dev libasound2-dev libssl-dev pkg-config cmake nasm \
-            adwaita-icon-theme desktop-file-utils appstream keepassxc gnome-keyring dbus
+            adwaita-icon-theme desktop-file-utils appstream keepassxc gnome-keyring dbus python3-cryptography
+      - name: Get Bitwarden's and 1Password's programs
+        run: |
+          scripts/get-programs.sh aarch64 "$RUNNER_TEMP/arm" || true
+          scripts/get-programs.sh x86_64 "$RUNNER_TEMP/programs"
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
         env:
           NEED_KEEPASSXC: 1
+          NEED_BW: ${{ runner.temp }}/programs/bw
+          NEED_OP: ${{ runner.temp }}/programs/op
       - name: Keep an account's session in GNOME's keyring
         env:
           NEED_KEYRING: 1

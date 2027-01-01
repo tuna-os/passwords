@@ -26,6 +26,26 @@ On GNOME and Tuna Desktop, the overview finds the logins of the open database by
 website, and opens the one you choose. It is off until you turn it on in Settings, Search. A locked
 database gives nothing, and no secret is ever in a result.
 
+## Bitwarden and 1Password
+
+The app runs each company's own program, `bw` and `op`, out of sight, and shows its questions as
+forms. It isn't made by either company. Accounts can be read, not changed.
+
+| | Bitwarden | 1Password |
+|---|---|---|
+| Signing in, once | Email, master password, and a code from an app, an email or a YubiKey; or the company's sign-on | Address, email, Secret Key, password, and a code |
+| Own or EU server | Yes | By its address |
+| After a restart | Master password | Account password |
+| Locks by itself | No, the app locks it | After 30 minutes without use |
+| Without a network | Everything that was there | Nothing |
+
+- A password is typed to the program on a terminal of its own. It is never on a command line or in an
+  environment, and is not kept. The key of an open Bitwarden vault is in the environment of `bw`, which
+  takes it no other way.
+- What makes a session last (Bitwarden's tokens, 1Password's Secret Key) is in the keyring. Only while
+  a program runs is it also in the account's folder, which others can't read.
+- `bw` can't use Duo or a passkey as the second step, nor approve from another device.
+
 ## What it doesn't do
 
 Filling in passwords in a browser, hardware keys (YubiKey), auto-type, an SSH agent, the Secret
@@ -36,12 +56,14 @@ Service, Steam's codes, and merging. Passkeys are shown, not used.
 | | |
 |---|---|
 | `app` | The window, on [rune-adwaita](https://github.com/hanthor/rune-adwaita) |
-| `crates/accounts` | What an account of a password service has to do, and where its session is kept. No service is in it yet |
+| `crates/accounts` | Accounts of password services: what one has to do, where its session is kept, Bitwarden and 1Password |
 | `crates/vault` | Databases, one-time codes and the password generator, with no interface |
 | `data`, `flatpak` | The desktop files, and the package for FlatPark |
 
 `cargo test --workspace` runs all tests. Those that ask KeePassXC itself are passed over when
-`keepassxc-cli` isn't installed, unless `NEED_KEEPASSXC` is set. `scripts/package.sh dist` and
+`keepassxc-cli` isn't installed, unless `NEED_KEEPASSXC` is set. Those that use
+Bitwarden's and 1Password's programs want them in `NEED_BW` and `NEED_OP`; `scripts/get-programs.sh`
+downloads both. They talk to a server that is made up, or to nobody. `scripts/package.sh dist` and
 `scripts/test-flatpak.sh dist out` build the Flatpak and use it in its sandbox on a display of its own.
 
 ## Releasing

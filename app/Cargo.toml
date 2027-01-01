@@ -1,0 +1,19 @@
+[package]
+name = "tuna-passwords"
+description = "Opens and edits the password databases of KeePassXC"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+adw.workspace = true
+gio = "0.21"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tuna-vault.workspace = true
+zeroize = "1"
+
+[dev-dependencies]
+tempfile = "3"

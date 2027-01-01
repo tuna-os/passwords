@@ -33,23 +33,29 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/ask.py" <<'END'
           import os, pty, select, subprocess, sys, tempfile, time
-          for address in ["passwords-test.1password.com", "passwords-test.invalid"]:
+          # Stops before a password is typed, so nobody signs in.
+          KEY = "A3-AAAAAA-AAAAAA-AAAAA-AAAAA-AAAAA-AAAAA"
+          flags = ["--address", "my.1password.com", "--email", "sam@example.org"]
+          tries = [(flags, [KEY]), ([], ["my.1password.com", "sam@example.org", KEY]), (["--address", "passwords-test.invalid", "--email", "sam@example.org"], [])]
+          for more, answers in tries:
               home = tempfile.mkdtemp()
-              env = dict(PATH="/usr/bin:/bin", HOME=home, TERM="xterm", OP_CACHE="false", OP_BIOMETRIC_UNLOCK_ENABLED="false", XDG_RUNTIME_DIR=home, HTTPS_PROXY="http://127.0.0.1:1")
-              ours, theirs = pty.openpty()
-              args = [sys.argv[1], "account", "add", "--signin", "--address", address, "--email", "sam@example.org", "--config", home]
-              child = subprocess.Popen(args, env=env, stdin=theirs, stderr=theirs, stdout=subprocess.PIPE, start_new_session=True)
-              os.close(theirs)
-              answers = ["A3-AAAAAA-AAAAAA-AAAAA-AAAAA-AAAAA-AAAAA\r", "made up\r"]
+              env = dict(PATH="/usr/bin:/bin", HOME=home, TERM="xterm", LANG="C.UTF-8", OP_CACHE="false", OP_BIOMETRIC_UNLOCK_ENABLED="false", XDG_RUNTIME_DIR=home)
+              print("==", more, flush=True)
+              pid, ours = pty.fork()
+              if pid == 0:
+                  os.execve(sys.argv[1], ["op", "account", "add", "--signin", *more, "--config", home], env)
               end = time.time() + 20
               while time.time() < end:
-                  if select.select([ours], [], [], 2)[0]:
-                      try: print(repr(os.read(ours, 4096)))
+                  if select.select([ours], [], [], 3)[0]:
+                      try: print(repr(os.read(ours, 4096)), flush=True)
                       except OSError: break
-                  elif answers: os.write(ours, answers.pop(0).encode())
-              child.kill(); print(child.wait(), child.stdout.read(), os.listdir(home))
+                  elif answers: os.write(ours, answers.pop(0).encode() + b"\r")
+                  else: break
+              subprocess.run("ps -eo pid,ppid,args | grep '[o]p \\|[o]p-d\\|/op$'", shell=True)
+              os.kill(pid, 9); print(os.waitpid(pid, 0), os.listdir(home), flush=True)
+              subprocess.run("ps -eo pid,ppid,args | grep '[p]rograms/op\\|[o]p daemon'", shell=True)
           END
-          timeout 60 python3 "$RUNNER_TEMP/ask.py" "$RUNNER_TEMP/programs/op" || true
+          timeout 90 python3 "$RUNNER_TEMP/ask.py" "$RUNNER_TEMP/programs/op" || true
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked

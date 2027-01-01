@@ -47,8 +47,8 @@ Service, Steam's codes, and merging. Passkeys are shown, not used.
 ## Releasing
 
 1. Set the version in `Cargo.toml`, and describe it in `RELEASE.md` and the metainfo.
-2. Push a `vX.Y.Z` tag. The workflow builds for x86_64 and aarch64, uses the Flatpak in its
-   sandbox, and publishes the archives.
+2. Run the CI workflow on `main` with "Publish" on. It builds for x86_64 and aarch64, uses the
+   Flatpak in its sandbox, makes the `vX.Y.Z` tag, and publishes the archives.
 3. [FlatPark](https://flatpark.org) finds the new version by itself. For the first one, and when
    `flatpak/` or `data/` changed, `flatpark-package.tar.gz` of the release has what belongs in its
    `registry/org.tunaos.Passwords`.

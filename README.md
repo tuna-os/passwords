@@ -1,7 +1,8 @@
 # Passwords
 
 Opens, edits and makes the password databases of [KeePassXC](https://keepassxc.org) and other
-KeePass apps. It isn't made by the KeePassXC team.
+KeePass apps, and shows the logins of Bitwarden and 1Password accounts. It isn't made by the KeePassXC
+team, Bitwarden or 1Password.
 
 ![An entry with its one-time code](data/screenshots/entry.png)
 
@@ -29,7 +30,8 @@ database gives nothing, and no secret is ever in a result.
 ## Bitwarden and 1Password
 
 The app runs each company's own program, `bw` and `op`, out of sight, and shows its questions as
-forms. It isn't made by either company. Accounts can be read, not changed.
+forms. Accounts can be read, not changed. The Flatpak downloads both programs from the companies when
+it is installed; `flatpak/programs.txt` says which. `op` isn't open source.
 
 | | Bitwarden | 1Password |
 |---|---|---|
@@ -64,7 +66,9 @@ Service, Steam's codes, and merging. Passkeys are shown, not used.
 `keepassxc-cli` isn't installed, unless `NEED_KEEPASSXC` is set. Those that use
 Bitwarden's and 1Password's programs want them in `NEED_BW` and `NEED_OP`; `scripts/get-programs.sh`
 downloads both. They talk to a server that is made up, or to nobody. `scripts/package.sh dist` and
-`scripts/test-flatpak.sh dist out` build the Flatpak and use it in its sandbox on a display of its own.
+`scripts/test-flatpak.sh dist out` build the Flatpak and use it in its sandbox on a display of its own,
+also with a Bitwarden account of the made-up server. `scripts/use-account.sh` does that part without a
+Flatpak.
 
 ## Releasing
 

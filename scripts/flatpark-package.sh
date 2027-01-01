@@ -14,6 +14,9 @@ mkdir -p "$out/screenshots"
 cp flatpak/{flatpark.yml,$id.yml,apply_extra.sh,resolve-update.sh} "$out"
 cp data/$id.{desktop,metainfo.xml,search-provider.ini,svg} "$out"
 cp data/screenshots/*.png "$out/screenshots"
+# FlatPark wants reports about its packages in its own tracker first.
+report="https://github.com/flatpark/flatpark/issues/new?template=1-bug.yml&amp;title=%5BBug%5D+$id%3A+&amp;app=$id"
+sed -i "s|\(<url type=\"bugtracker\">\)[^<]*|\1${report//&/\\&}|" "$out/$id.metainfo.xml"
 python3 - "$archives" "$out" "$id" "$version" "${3:-}" <<'P'
 import hashlib, pathlib, re, sys
 archives, out, name, version, url = sys.argv[1:]
@@ -32,6 +35,19 @@ for arch in ("x86_64", "aarch64"):
 text = text.replace("@VERSION@", version)
 if url:
     text = re.sub(r"url: .*/", f"url: {url.rstrip('/')}/", text)
+programs = [line.split() for line in pathlib.Path("flatpak/programs.txt").read_text().splitlines()
+            if line and not line.startswith("#")]
+for arch in ("x86_64", "aarch64"):
+    sources = [f"""      - type: extra-data
+        filename: {file}
+        only-arches:
+          - {arch}
+        url: {address}
+        sha256: {digest}
+        size: {size}
+""" for of, file, address, digest, size in programs if of == arch]
+    assert len(sources) == 2, arch
+    text = text.replace(f"      # PROGRAMS {arch}\n", "".join(sources) if arch in found else "")
 assert found and "@" not in text, text
 manifest.write_text(text)
 if len(found) == 1:

@@ -2,7 +2,7 @@
 set -eu
 
 # Runs offline at install time: unpacks the release, which is one program and
-# its licences.
+# its licences, and the programs of Bitwarden and 1Password.
 [ -f tuna-passwords.tar.gz ] || { echo "missing extra-data: tuna-passwords.tar.gz" >&2; exit 1; }
 
 rm -rf tuna-passwords
@@ -11,4 +11,12 @@ rm -rf tuna-passwords
 bsdtar --no-same-owner -xf tuna-passwords.tar.gz
 [ -x tuna-passwords/tuna-passwords ] || { echo "tuna-passwords missing after unpack" >&2; exit 1; }
 
-rm -f tuna-passwords.tar.gz
+rm -rf bin
+mkdir bin
+for name in bw op; do
+  [ -f "$name.zip" ] || { echo "missing extra-data: $name.zip" >&2; exit 1; }
+  bsdtar --no-same-owner -xf "$name.zip" -C bin "$name"
+  chmod 755 "bin/$name"
+done
+
+rm -f tuna-passwords.tar.gz bw.zip op.zip

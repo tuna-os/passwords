@@ -1,0 +1,6 @@
+# The programs of Bitwarden and 1Password that this version of Passwords was tested with:
+# architecture, file, address, SHA-256, size. CI, the Flatpak and its updates all read this.
+x86_64 bw.zip https://github.com/bitwarden/clients/releases/download/cli-v2026.11.2/bw-oss-linux-2026.11.2.zip c03ed7f6612a39e9850b53db9154358e301679a162b06f31acd428be3fa6bd88 49512112
+x86_64 op.zip https://cache.agilebits.com/dist/1P/op2/pkg/v2.44.0/op_linux_amd64_v2.44.0.zip 1a4ee124f17d306bb280916be7cb51b0ff897944f776f2110d2d19b05b54824c 16604475
+aarch64 bw.zip https://github.com/bitwarden/clients/releases/download/cli-v2026.11.2/bw-oss-linux-arm64-2026.11.2.zip 77edb199cba34305152e1d145704d44d64e175870c67872a054ab4e041e48ebb 48001504
+aarch64 op.zip https://cache.agilebits.com/dist/1P/op2/pkg/v2.44.0/op_linux_arm64_v2.44.0.zip 8f16080e2a947bdc41b50c1169eb02c1b8a2aacda5a326ffbc67cc3833182c4a 15478034

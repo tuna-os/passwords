@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds Passwords' Flatpak from an archive that scripts/package.sh made, installs it for
 # this user, and uses it in its sandbox on a display of its own: unlock a database through the
-# document portal, add an entry, close. KeePassXC then has to find the entry.
+# document portal, add an entry, close. KeePassXC then has to find the entry. After that, sign in to
+# a Bitwarden account of a made-up server on this machine, start the app again, and unlock it.
 # Usage: scripts/test-flatpak.sh ARCHIVES OUT   (pictures and the package end up in OUT)
 set -euo pipefail
 id=org.tunaos.Passwords
@@ -40,8 +41,8 @@ appstreamcli validate --no-net "$package/$id.metainfo.xml"
 
 work=$(mktemp -d)
 python3 -m http.server -b 127.0.0.1 -d "$archives" 8123 &>"$work/http.log" &
-server=$!
-trap 'kill $server; rm -rf "$work"' EXIT
+servers=($!)
+trap 'kill "${servers[@]}"; rm -rf "$work"' EXIT
 flatpak-builder --user --disable-rofiles-fuse --repo="$work/repo" --state-dir="$work/state" \
   --default-branch=stable "$work/build" "$package/$id.yml"
 flatpak --user remote-add --if-not-exists --no-gpg-verify passwords-test "file://$work/repo"
@@ -54,3 +55,26 @@ dbus-run-session -- xvfb-run -a -s "-screen 0 1100x760x24" "$0" --inside "$out" 
 echo secret | keepassxc-cli ls -q "$db" | tee "$out/entries.txt"
 grep -qx "From the sandbox" "$out/entries.txt"
 [ "$(find "$work" -maxdepth 1 -name '*.kdbx*' | wc -l)" = 1 ]
+
+# Both companies' programs start in the sandbox.
+for name in bw op; do
+  flatpak run --user --command=/app/extra/bin/$name $id --version
+done
+# The session is kept with a key from the Secret portal, which GNOME's keyring answers.
+mkdir -p "$work/bitwarden" "$work/config/xdg-desktop-portal"
+printf '[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.Secret=gnome-keyring\n' \
+  > "$work/config/xdg-desktop-portal/portals.conf"
+python3 crates/accounts/tests/bitwarden-server.py "$work/bitwarden" 2> "$out/bitwarden-server.log" &
+servers+=($!)
+for _ in $(seq 50); do [ -e "$work/bitwarden/url" ] && break; sleep 0.2; done
+XDG_CONFIG_HOME=$work/config xvfb-run -a -s "-screen 0 1100x760x24" dbus-run-session -- \
+  scripts/use-account.sh "$work/bitwarden" "$out" \
+  flatpak run --user --filesystem="$work/bitwarden:ro" \
+  --env=NODE_EXTRA_CA_CERTS="$work/bitwarden/cert.pem" $id
+# The session is in the app's own keyring, and the password is nowhere.
+kept=~/.var/app/$id
+find "$kept" -type f -path '*keyrings*' | grep . > "$out/kept.txt"
+if grep -rlF "correct horse battery" "$kept"; then
+  echo "the password is in a file" >&2
+  exit 1
+fi

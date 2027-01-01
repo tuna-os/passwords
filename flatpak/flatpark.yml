@@ -1,6 +1,6 @@
 id: org.tunaos.Passwords
 name: Passwords
-summary: Keep passwords in a KeePass database
+summary: KeePass databases, Bitwarden and 1Password in one app
 website: https://github.com/tuna-os/passwords
 source_url: https://github.com/tuna-os/passwords
 developer:
@@ -21,8 +21,11 @@ catalog:
     - Passwords
     - KeePass
     - KeePassXC
+    - Bitwarden
+    - 1Password
     - One-time codes
 update:
   command: ./resolve-update.sh
 policy:
-  proprietary: false
+  # The app is MIT and Bitwarden's `bw` is GPL. 1Password's `op` isn't open source.
+  proprietary: true

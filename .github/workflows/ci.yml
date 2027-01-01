@@ -75,7 +75,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends flatpak flatpak-builder xdg-desktop-portal \
             xdg-desktop-portal-gtk appstream desktop-file-utils dbus-x11 dbus-user-session fuse3 \
-            libarchive-tools xvfb xauth xdotool openbox imagemagick keepassxc
+            libarchive-tools librsvg2-common xvfb xauth xdotool openbox imagemagick keepassxc
           flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak --user install -y --noninteractive flathub org.gnome.Platform//51 org.gnome.Sdk//51
       - run: scripts/test-flatpak.sh dist flatpak-test

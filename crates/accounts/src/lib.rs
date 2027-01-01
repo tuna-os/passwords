@@ -4,9 +4,12 @@
 //! [`Step`] into a screen. Everything here may block. The app calls an account from a thread of its
 //! own, one call at a time.
 
+pub mod bitwarden;
 pub mod keep;
 #[cfg(feature = "made-up")]
 pub mod made_up;
+pub mod onepassword;
+mod program;
 
 use std::fmt;
 use std::sync::Arc;
@@ -16,7 +19,10 @@ pub use zeroize::Zeroizing;
 
 /// Every service the app offers.
 pub fn services() -> Vec<Arc<dyn Service>> {
-    Vec::new()
+    vec![
+        Arc::new(bitwarden::Bitwarden::default()),
+        Arc::new(onepassword::OnePassword::default()),
+    ]
 }
 
 /// A kind of account.

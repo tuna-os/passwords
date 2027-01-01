@@ -5,6 +5,7 @@ use adw::{Event, Raw, rune};
 use gio::prelude::FileExt;
 use tuna_vault::{EntryId, GroupId};
 
+use crate::account_pages;
 use crate::app::{After, Ask, Edit, NewKey, Over, PAGE, Passwords, Place};
 use tuna_vault::file;
 use tuna_vault::generator::{Recipe, strength};
@@ -25,24 +26,28 @@ pub const FIELDS: [&str; 8] = [
 pub const MOST_FIELDS: usize = 64;
 pub const KEY_FIELDS: [&str; 4] = ["key-name", "key-current", "key-password", "key-again"];
 
-const DOTS: &str = "••••••••••";
+pub const DOTS: &str = "••••••••••";
 
 type A = Passwords;
 
 pub fn window(app: &A) -> Window<A> {
-    let window = match &app.vault {
-        None => Window::new(unlock(app)),
-        Some(vault) => {
-            let page = match &app.place {
-                Place::List => list(app, vault),
-                Place::Entry(id) => match vault.shown(*id) {
-                    Some(shown) => entry(app, vault, *id, shown),
-                    None => list(app, vault),
-                },
-                Place::Edit(edit) => editor(vault, edit),
-            };
-            Window::new(page).sidebar(sidebar(app, vault))
-        }
+    let account = app.at.as_ref().and_then(|id| app.accounts.get(id));
+    let page = match (account, &app.vault) {
+        (Some(held), _) => account_pages::page(app, held),
+        (None, None) => unlock(app),
+        (None, Some(vault)) => match &app.place {
+            Place::List => list(app, vault),
+            Place::Entry(id) => match vault.shown(*id) {
+                Some(shown) => entry(app, vault, *id, shown),
+                None => list(app, vault),
+            },
+            Place::Edit(edit) => editor(vault, edit),
+        },
+    };
+    let window = if app.is_open() {
+        Window::new(page).sidebar(sidebar(app))
+    } else {
+        Window::new(unlock(app))
     };
     window.dialog(over(app)).alert(ask(app))
 }
@@ -57,8 +62,16 @@ fn menu(app: &A) -> Menu<A> {
             ev.close_popover();
             a.open_dialog(ev);
         });
+    let menu = if app.accounts.services.is_empty() {
+        menu
+    } else {
+        menu.item("Add Account…", |a: &mut A, ev| {
+            ev.close_popover();
+            a.add_account(ev);
+        })
+    };
     let menu = match &app.vault {
-        Some(vault) if !vault.read_only() => menu
+        Some(vault) if !vault.read_only() && app.at.is_none() => menu
             .section()
             .item("New Group…", |a: &mut A, _| {
                 let parent = match (a.scope, &a.vault) {
@@ -98,25 +111,46 @@ fn main_menu(app: &A) -> MenuButton<A> {
 fn unlock(app: &A) -> Page<A> {
     let form = &app.unlock;
     let Some(path) = &form.path else {
-        return Page::status(
-            "Passwords",
-            StatusPage::new("dialog-password-symbolic", "Your Passwords")
-                .description(
-                    "Open a database of KeePassXC or another KeePass app, or make a new one",
-                )
-                .button(
-                    Button::new("open", "Open Database…")
-                        .style(ButtonStyle::Suggested)
-                        .pill()
-                        .on_press(|a: &mut A, ev| a.open_dialog(ev)),
-                )
-                .button(
-                    Button::new("new", "New Database…")
-                        .pill()
-                        .on_press(|a: &mut A, ev| a.new_database(ev)),
-                ),
-        )
-        .header_end(main_menu(app));
+        // With an account there is something to choose from.
+        if let Some(accounts) =
+            account_pages::start_group(app).filter(|_| !app.accounts.held.is_empty())
+        {
+            return Page::new("Passwords")
+                .header_end(main_menu(app))
+                .group(accounts)
+                .group(
+                    PreferencesGroup::new()
+                        .title("Databases")
+                        .row(
+                            ButtonRow::new("open", "Open Database…")
+                                .on_activated(|a: &mut A, ev| a.open_dialog(ev)),
+                        )
+                        .row(
+                            ButtonRow::new("new", "New Database…")
+                                .on_activated(|a: &mut A, ev| a.new_database(ev)),
+                        ),
+                );
+        }
+        let add = (!app.accounts.services.is_empty()).then(|| {
+            Button::new("add-account", "Add Account…")
+                .pill()
+                .on_press(|a: &mut A, ev| a.add_account(ev))
+        });
+        let status = StatusPage::new("dialog-password-symbolic", "Your Passwords")
+            .description("Open a database of KeePassXC or another KeePass app, or make a new one")
+            .button(
+                Button::new("open", "Open Database…")
+                    .style(ButtonStyle::Suggested)
+                    .pill()
+                    .on_press(|a: &mut A, ev| a.open_dialog(ev)),
+            )
+            .button(
+                Button::new("new", "New Database…")
+                    .pill()
+                    .on_press(|a: &mut A, ev| a.new_database(ev)),
+            );
+        let status = add.into_iter().fold(status, StatusPage::button);
+        return Page::status("Passwords", status).header_end(main_menu(app));
     };
     let key_file = ActionRow::new("key-file", "Key File");
     let key_file = match &form.key_file {
@@ -193,12 +227,15 @@ fn unlock(app: &A) -> Page<A> {
                 .rows(others),
         )
     };
-    page.group(
+    let page = page.group(
         PreferencesGroup::new().row(
             ButtonRow::new("open-another", "Open Another Database…")
                 .on_activated(|a: &mut A, ev| a.open_dialog(ev)),
         ),
-    )
+    );
+    // Those of an open window are in the sidebar.
+    let accounts = account_pages::start_group(app).filter(|_| !app.is_open());
+    accounts.into_iter().fold(page, Page::group)
 }
 
 fn file_name(path: &std::path::Path) -> String {
@@ -231,11 +268,56 @@ fn folder_name(path: &std::path::Path) -> String {
 
 // Unlocked.
 
-fn sidebar(app: &A, vault: &Vault) -> Sidebar<A> {
-    let selected = match app.scope {
-        Scope::All => "all".to_owned(),
-        Scope::Group(id) => id.to_string(),
+/// The sidebar's item that leads to unlocking a database, while only accounts are open.
+const DATABASE: &str = "database";
+
+fn sidebar(app: &A) -> Sidebar<A> {
+    let vault = app.vault.as_ref();
+    let selected = match (account_pages::selected(app), vault, app.scope) {
+        (Some(account), ..) => account,
+        (None, None, _) => DATABASE.to_owned(),
+        (None, _, Scope::All) => "all".to_owned(),
+        (None, _, Scope::Group(id)) => id.to_string(),
     };
+    let title = vault.map_or("Passwords".to_owned(), Vault::name);
+    let mut sidebar = Sidebar::new(title)
+        .header_start(
+            Button::icon("lock", "system-lock-screen-symbolic", "Lock")
+                .style(ButtonStyle::Flat)
+                .on_press(|a: &mut A, ev| a.leave(After::Lock, ev)),
+        )
+        .header_end(main_menu(app));
+    let mut ids = Vec::new();
+    match (vault, &app.unlock.path) {
+        (Some(vault), _) => {
+            sidebar = database_items(vault, sidebar);
+            ids.extend(vault.folders().iter().map(|f| f.id));
+            ids.push(vault.root());
+        }
+        (None, Some(path)) => {
+            let item = SidebarItem::new(DATABASE, file::name(path));
+            let item = item.icon("system-lock-screen-symbolic").subtitle("Locked");
+            sidebar = sidebar.section([item]);
+        }
+        (None, None) => {}
+    }
+    for held in &app.accounts.held {
+        sidebar = sidebar.section(account_pages::sidebar_items(held));
+    }
+    sidebar
+        .selected(selected)
+        .on_select(move |a: &mut A, id, ev| {
+            let group = ids.iter().find(|g| g.to_string() == id);
+            let after = match (account_pages::place_of(&id), group) {
+                (Some(account), _) => account,
+                (None, Some(group)) => After::Show(Scope::Group(*group)),
+                (None, None) => After::Show(Scope::All),
+            };
+            a.leave(after, ev);
+        })
+}
+
+fn database_items(vault: &Vault, sidebar: Sidebar<A>) -> Sidebar<A> {
     let folders = vault.folders();
     let item = |folder: &tuna_vault::vault::Folder| {
         let icon = match (folder.bin, folder.level) {
@@ -247,38 +329,19 @@ fn sidebar(app: &A, vault: &Vault) -> Sidebar<A> {
             .level(folder.level)
     };
     let (bin, groups): (Vec<_>, Vec<_>) = folders.iter().partition(|f| f.bin);
-    let ids: Vec<_> = folders.iter().map(|f| f.id).collect();
     let root = vault.root();
     let loose = !vault.list(Scope::Group(root), "").is_empty() && !groups.is_empty();
     let first = [SidebarItem::new("all", "All Entries").icon("dialog-password-symbolic")];
     let ungrouped = loose
         .then(|| SidebarItem::new(root.to_string(), "Not in a Group").icon("view-list-symbolic"));
-    Sidebar::new(vault.name())
-        .header_start(
-            Button::icon("lock", "system-lock-screen-symbolic", "Lock")
-                .style(ButtonStyle::Flat)
-                .on_press(|a: &mut A, ev| a.leave(After::Lock, ev)),
-        )
-        .header_end(main_menu(app))
+    sidebar
         .section(first.into_iter().chain(ungrouped))
         .section(groups.into_iter().map(item))
         .section(bin.into_iter().map(item))
-        .selected(selected)
-        .on_select(move |a: &mut A, id, ev| {
-            let all = ids.iter().copied().chain([root]);
-            let group = all.into_iter().find(|g| g.to_string() == id);
-            a.leave(After::Show(group.map_or(Scope::All, Scope::Group)), ev);
-        })
 }
 
-fn list(app: &A, vault: &Vault) -> Page<A> {
-    let entries = vault.list(app.scope, &app.search);
-    let (title, group) = match app.scope {
-        Scope::All => ("All Entries".to_owned(), None),
-        Scope::Group(id) if id == vault.root() => ("Not in a Group".to_owned(), None),
-        Scope::Group(id) => (vault.group_name(id).unwrap_or_default(), Some(id)),
-    };
-    let search = Clamp::new(
+pub fn search_bar(app: &A) -> Clamp<A> {
+    Clamp::new(
         vbox(0.0).margin(12.0, 6.0).child(
             Entry::new("search", "Search", &app.search)
                 .placeholder("Search")
@@ -288,7 +351,47 @@ fn list(app: &A, vault: &Vault) -> Page<A> {
                     a.shown = PAGE;
                 }),
         ),
-    );
+    )
+}
+
+/// How many results from elsewhere a search shows for each place.
+const ELSEWHERE: usize = 10;
+
+/// What a search finds in the other open places than the one that is shown.
+pub fn elsewhere(app: &A) -> Vec<PreferencesGroup<A>> {
+    if app.search.trim().is_empty() {
+        return Vec::new();
+    }
+    let mut groups = Vec::new();
+    if let (Some(_), Some(vault)) = (&app.at, &app.vault) {
+        let found = vault.list(Scope::All, &app.search);
+        if !found.is_empty() {
+            let rows = found.into_iter().take(ELSEWHERE).map(row);
+            groups.push(PreferencesGroup::new().title(vault.name()).rows(rows));
+        }
+    }
+    for held in app.accounts.open() {
+        let id = &held.saved.id;
+        let found = held.list(None, &app.search);
+        if app.at.as_ref() == Some(id) || found.is_empty() {
+            continue;
+        }
+        let rows = found.into_iter().take(ELSEWHERE);
+        let rows = rows.map(|login| account_pages::row(id, login));
+        let title = format!("{}, {}", held.saved.name, held.service_name);
+        groups.push(PreferencesGroup::new().title(title).rows(rows));
+    }
+    groups
+}
+
+fn list(app: &A, vault: &Vault) -> Page<A> {
+    let entries = vault.list(app.scope, &app.search);
+    let (title, group) = match app.scope {
+        Scope::All => ("All Entries".to_owned(), None),
+        Scope::Group(id) if id == vault.root() => ("Not in a Group".to_owned(), None),
+        Scope::Group(id) => (vault.group_name(id).unwrap_or_default(), Some(id)),
+    };
+    let others = elsewhere(app);
     let empty = match (
         app.search.is_empty(),
         group.is_some_and(|g| vault.in_bin(g)),
@@ -299,7 +402,7 @@ fn list(app: &A, vault: &Vault) -> Page<A> {
         (true, false) => StatusPage::new("dialog-password-symbolic", "No Entries Yet"),
     };
     let writable = !vault.read_only();
-    let mut page = if entries.is_empty() {
+    let mut page = if entries.is_empty() && others.is_empty() {
         Page::status(title, empty)
     } else {
         let more = entries.len().saturating_sub(app.shown);
@@ -313,9 +416,11 @@ fn list(app: &A, vault: &Vault) -> Page<A> {
         } else {
             group
         };
-        Page::new(title).group(group)
+        others
+            .into_iter()
+            .fold(Page::new(title).group(group), Page::group)
     };
-    page = page.top_bar(search);
+    page = page.top_bar(search_bar(app));
     if !writable {
         page = page.banner(
             "This database has an older format. Convert it to make changes.",
@@ -371,7 +476,7 @@ fn group_menu(vault: &Vault, id: GroupId) -> Menu<A> {
         })
 }
 
-fn named(title: &str) -> String {
+pub fn named(title: &str) -> String {
     if title.trim().is_empty() {
         "(No title)".into()
     } else {
@@ -384,7 +489,7 @@ fn row(entry: Summary) -> ActionRow<A> {
     let title = named(&entry.title);
     let mut row = ActionRow::new(format!("entry-{id}"), title.clone())
         .prefix(Avatar::new(32.0, title.clone()))
-        .on_activated(move |a: &mut A, _| a.show_entry(id));
+        .on_activated(move |a: &mut A, ev| a.leave(After::Entry(id), ev));
     let subtitle = match (entry.expired, entry.username.is_empty()) {
         (true, true) => "Expired".to_owned(),
         (true, false) => format!("{} · Expired", entry.username),
@@ -457,6 +562,26 @@ fn value(app: &A, key: &str, title: &str, text: &str, secret: bool) -> ActionRow
     row.button(copy_button(key, title, text.to_owned()))
 }
 
+pub fn open_site(key: String, address: String) -> Button<A> {
+    Button::icon(key, "open-website-symbolic", "Open Website")
+        .style(ButtonStyle::Flat)
+        .on_press(move |_: &mut A, ev| {
+            if ev.tx.open_url(&address).is_err() {
+                ev.toast("The website couldn’t be opened");
+            }
+        })
+}
+
+pub fn note(title: &str, text: &str) -> PreferencesGroup<A> {
+    PreferencesGroup::new().title(title).widget(
+        vbox(0.0).card().child(
+            vbox(0.0)
+                .margin(14.0, 12.0)
+                .child(Label::new(text).selectable()),
+        ),
+    )
+}
+
 fn entry(app: &A, vault: &Vault, id: EntryId, shown: Draft) -> Page<A> {
     let mut login = PreferencesGroup::new();
     if !shown.username.is_empty() {
@@ -499,15 +624,7 @@ fn entry(app: &A, vault: &Vault, id: EntryId, shown: Draft) -> Page<A> {
     if !shown.url.is_empty() {
         let row = value(app, "url", "Website", &shown.url, false);
         login = login.row(match web_address(&shown.url) {
-            Some(address) => row.button(
-                Button::icon("open-url", "open-website-symbolic", "Open Website")
-                    .style(ButtonStyle::Flat)
-                    .on_press(move |_: &mut A, ev| {
-                        if ev.tx.open_url(&address).is_err() {
-                            ev.toast("The website couldn’t be opened");
-                        }
-                    }),
-            ),
+            Some(address) => row.button(open_site("open-url".into(), address)),
             None => row,
         });
     }
@@ -555,15 +672,7 @@ fn entry(app: &A, vault: &Vault, id: EntryId, shown: Draft) -> Page<A> {
         );
     }
     if !shown.notes.is_empty() {
-        page = page.group(
-            PreferencesGroup::new().title("Notes").widget(
-                vbox(0.0).card().child(
-                    vbox(0.0)
-                        .margin(14.0, 12.0)
-                        .child(Label::new(shown.notes).selectable()),
-                ),
-            ),
-        );
+        page = page.group(note("Notes", &shown.notes));
     }
     if !shown.files.is_empty() {
         let rows = shown.files.into_iter().enumerate().map(|(n, name)| {
@@ -876,6 +985,9 @@ fn over(app: &A) -> Option<Dialog<A>> {
         Over::Generator(password) => generator(app, password).on_close(close),
         Over::Group { rename, name, .. } => group_dialog(*rename, name),
         Over::Versions(id) => versions(app, *id)?.on_close(close),
+        Over::Services => account_pages::services(app),
+        Over::Flow => account_pages::flow(app)?,
+        Over::Again(again) => account_pages::again(app, again),
     })
 }
 
@@ -1214,6 +1326,18 @@ fn ask(app: &A) -> Option<AlertDialog<A>> {
                 };
                 a.follow(After::Show(Scope::All), ev);
                 a.change(ev, |vault| vault.delete_group(id));
+            })
+        }
+        Ask::SignOut(id) => {
+            let held = app.accounts.get(id)?;
+            let body = format!(
+                "{} is removed from this computer. Nothing in {} changes.",
+                held.saved.name, held.service_name
+            );
+            yes_or_no("Sign Out?", body, "Sign Out", |a, ev| {
+                if let Some(Ask::SignOut(id)) = a.ask.take() {
+                    a.sign_out(&id, ev);
+                }
             })
         }
         Ask::EmptyBin => yes_or_no(

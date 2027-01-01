@@ -11,6 +11,7 @@ use adw::rune::edit::KeyEvent;
 use gio::prelude::FileExt;
 use tuna_vault::{EntryId, GroupId};
 
+use crate::accounts::{Accounts, Again};
 use crate::store::Store;
 use crate::ticker::Ticker;
 use tuna_vault::file::{self, SaveError, SaveJob, Saver};
@@ -63,6 +64,15 @@ pub enum Place {
     Edit(Box<Edit>),
 }
 
+impl Place {
+    fn entry(&self) -> Option<EntryId> {
+        match self {
+            Self::Entry(id) => Some(*id),
+            _ => None,
+        }
+    }
+}
+
 /// A window over the others.
 pub enum Over {
     Preferences,
@@ -78,6 +88,11 @@ pub enum Over {
         name: String,
     },
     Versions(EntryId),
+    /// Which service to add an account of.
+    Services,
+    /// Signing in to an account, or unlocking one. It is in [`Accounts::flow`].
+    Flow,
+    Again(Again),
 }
 
 /// A question.
@@ -92,6 +107,7 @@ pub enum Ask {
     Changed(Box<SaveJob>),
     /// Saving failed.
     Failed(Box<SaveJob>, String),
+    SignOut(String),
 }
 
 /// What follows once nothing is being edited.
@@ -99,6 +115,10 @@ pub enum Ask {
 pub enum After {
     Show(Scope),
     Entry(EntryId),
+    /// An account, and a folder in it.
+    Account(String, Option<String>),
+    /// A login of an account.
+    Login(String, String),
     /// The entries with these words.
     Search(String),
     Lock,
@@ -115,6 +135,11 @@ pub struct Passwords {
     pub store: Store,
     pub unlock: Unlock,
     pub vault: Option<Vault>,
+    pub accounts: Accounts,
+    /// The account that is shown. None is the database.
+    pub at: Option<String>,
+    /// The folder of it that is shown.
+    pub folder: Option<String>,
     pub scope: Scope,
     pub search: String,
     pub shown: usize,
@@ -156,7 +181,10 @@ impl Passwords {
             .clone()
             .map(|handle| Ticker::new(move || handle.update(|app: &mut Self, ev| app.tick(ev))));
         if let Some(handle) = handle.clone() {
-            handle.update(|_, ev| ev.focus_field("password"));
+            handle.update(|app: &mut Self, ev| {
+                ev.focus_field("password");
+                app.resume_accounts(ev);
+            });
             crate::search::serve(handle.clone());
             crate::session::on_lock(move || {
                 handle.update(|app: &mut Self, ev| {
@@ -170,9 +198,12 @@ impl Passwords {
             handle,
             saver,
             ticker,
+            accounts: Accounts::new(&store.accounts),
             store,
             unlock,
             vault: None,
+            at: None,
+            folder: None,
             scope: Scope::All,
             search: String::new(),
             shown: PAGE,
@@ -189,8 +220,17 @@ impl Passwords {
         }
     }
 
+    pub(crate) fn has_window(&self) -> bool {
+        self.handle.is_some()
+    }
+
+    /// Whether a database or an account is open.
+    pub fn is_open(&self) -> bool {
+        self.vault.is_some() || self.accounts.open().next().is_some()
+    }
+
     /// Runs `work` away from the window, then `then` with what it gave.
-    fn background<T: Send + 'static>(
+    pub(crate) fn background<T: Send + 'static>(
         &mut self,
         ev: &mut Event<'_>,
         work: impl FnOnce() -> T + Send + 'static,
@@ -283,6 +323,8 @@ impl Passwords {
     }
 
     pub fn go(&mut self, scope: Scope, _ev: &mut Event<'_>) {
+        self.at = None;
+        self.accounts.seen = None;
         self.scope = scope;
         self.search.clear();
         self.shown = PAGE;
@@ -291,6 +333,7 @@ impl Passwords {
     }
 
     pub fn show_entry(&mut self, id: EntryId) {
+        self.at = None;
         self.revealed.clear();
         self.place = Place::Entry(id);
         self.schedule();
@@ -308,7 +351,10 @@ impl Passwords {
 
     /// Goes where a search of the desktop leads, unless there is something to answer here first.
     pub(crate) fn follow_search(&mut self, after: After, ev: &mut Event<'_>) {
-        if self.vault.is_some() && self.ask.is_none() {
+        if self.is_open() && self.ask.is_none() {
+            if self.accounts.flow.is_some() {
+                self.end_flow(ev);
+            }
             self.over = None;
             self.leave(after, ev);
         }
@@ -328,14 +374,24 @@ impl Passwords {
                 self.show_entry(id);
                 ev.show_content(true);
             }
+            After::Account(id, folder) => self.show_account(&id, folder, ev),
+            After::Login(account, id) => {
+                self.see(&account, &id, ev);
+                ev.show_content(true);
+            }
             After::Search(words) => {
                 self.go(Scope::All, ev);
+                if self.vault.is_none() {
+                    self.at = self.accounts.open().next().map(|h| h.saved.id.clone());
+                    self.folder = None;
+                }
                 self.search = words;
                 ev.show_content(true);
             }
             After::Lock => self.lock(ev),
             After::Open(path) => {
-                self.lock(ev);
+                self.close_vault(ev);
+                self.at = None;
                 self.choose(path, ev);
             }
             After::Close => self.close(ev),
@@ -352,8 +408,19 @@ impl Passwords {
         }
     }
 
-    /// Closes the database. What isn't on the disk yet still gets there.
+    /// Closes the database and locks the accounts.
     pub fn lock(&mut self, ev: &mut Event<'_>) {
+        if self.is_open() {
+            ev.tx.clear_secret_clipboard();
+            self.search.clear();
+            ev.forget_typed("search");
+        }
+        self.close_vault(ev);
+        self.lock_accounts(ev);
+    }
+
+    /// Closes the database. What isn't on the disk yet still gets there.
+    fn close_vault(&mut self, ev: &mut Event<'_>) {
         if self.vault.take().is_none() {
             return;
         }
@@ -403,21 +470,22 @@ impl Passwords {
     // Time.
 
     /// When there is something to do next: a new one-time code to show, or locking.
-    fn schedule(&self) {
+    pub(crate) fn schedule(&self) {
         let Some(ticker) = &self.ticker else {
             return;
         };
-        let Some(vault) = &self.vault else {
+        if !self.is_open() {
             return ticker.at(None);
-        };
+        }
         let lock = self.lock_at();
-        let code = match self.place {
-            Place::Entry(id) if vault.otp(id).is_some() => {
+        let code = match (self.place.entry(), &self.vault) {
+            (Some(id), Some(vault)) if vault.otp(id).is_some() => {
                 Some(Instant::now() + Duration::from_secs(1))
             }
             _ => None,
         };
-        ticker.at(lock.into_iter().chain(code).min());
+        let accounts = self.accounts.next();
+        ticker.at(lock.into_iter().chain(code).chain(accounts).min());
     }
 
     fn lock_at(&self) -> Option<Instant> {
@@ -429,12 +497,18 @@ impl Passwords {
         self.ticking.set(true);
         if self.lock_at().is_some_and(|at| at <= Instant::now()) {
             self.lock_if_idle(ev);
-            if self.vault.is_some() {
+            if self.is_open() {
                 // Look again later.
                 self.used.set(Instant::now());
             }
         }
+        self.tick_accounts(ev);
         self.schedule();
+    }
+
+    /// Someone did something just now.
+    pub(crate) fn used_now(&self) {
+        self.used.set(Instant::now());
     }
 
     #[cfg(test)]
@@ -508,7 +582,7 @@ impl Passwords {
     }
 
     /// Whether the open database is the one this is about.
-    fn is_open(&self, job: &SaveJob) -> bool {
+    fn is_about(&self, job: &SaveJob) -> bool {
         self.vault.as_ref().is_some_and(|v| v.path == job.path)
     }
 
@@ -562,7 +636,7 @@ impl Passwords {
     }
 
     fn reread(&mut self, job: SaveJob, ev: &mut Event<'_>) {
-        if !self.is_open(&job) {
+        if !self.is_about(&job) {
             return;
         }
         let path = job.path.clone();
@@ -821,6 +895,45 @@ impl Passwords {
     }
 }
 
+impl Passwords {
+    /// A key while an account is shown.
+    fn account_key(&mut self, key: &KeyEvent, ev: &mut Event<'_>) -> bool {
+        use crate::accounts::Use;
+        use tuna_accounts::What;
+        if key.is_command('f') {
+            self.accounts.seen = None;
+            ev.show_content(true);
+            ev.focus_field("search");
+            return true;
+        }
+        let Some(seen) = &self.accounts.seen else {
+            return false;
+        };
+        let (account, id) = (seen.account.clone(), seen.id.clone());
+        if key.key == adw::rune::Key::Escape {
+            self.accounts.seen = None;
+            return true;
+        }
+        if key.is_command('b') {
+            let login = self.accounts.get(&account);
+            let login = login.and_then(|h| h.logins.iter().find(|l| l.id == id));
+            let name = login.map(|l| l.username.clone()).unwrap_or_default();
+            self.copy(name, "Username", ev);
+            return true;
+        }
+        for (letter, what, label) in [
+            ('c', What::Password, "Password"),
+            ('t', What::Code, "One-Time Code"),
+        ] {
+            if key.is_command(letter) {
+                self.fetch(&account, &id, what, Use::Copy(label.into()), None, ev);
+                return true;
+            }
+        }
+        false
+    }
+}
+
 /// Why an edit can't be saved as it is.
 pub fn problem(draft: &Draft) -> Option<&'static str> {
     if draft.title.trim().is_empty() {
@@ -846,12 +959,15 @@ impl App for Passwords {
             self.open_dialog(ev);
             return true;
         }
-        if self.vault.is_none() {
-            return false;
-        }
-        if key.is_command('l') {
+        if key.is_command('l') && self.is_open() {
             self.leave(After::Lock, ev);
             return true;
+        }
+        if self.at.is_some() {
+            return self.account_key(key, ev);
+        }
+        if self.vault.is_none() {
+            return false;
         }
         if let Place::Edit(_) = self.place {
             if key.is_command('s') {

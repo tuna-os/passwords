@@ -1,0 +1,17 @@
+[package]
+name = "tuna-accounts"
+description = "Accounts of password services, such as Bitwarden and 1Password"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+# A made-up service, for tests and pictures.
+made-up = []
+
+[dependencies]
+oo7 = { version = "0.7", default-features = false, features = ["async-std", "native_crypto"] }
+async-io = "2"
+zeroize = "1"

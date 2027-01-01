@@ -14,11 +14,20 @@ pub struct Recent {
     pub key_file: Option<PathBuf>,
 }
 
+/// An account of a password service. What its session needs is in the keyring.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedAccount {
+    pub id: String,
+    pub service: String,
+    pub name: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Store {
     /// The last one first.
     pub recent: Vec<Recent>,
+    pub accounts: Vec<SavedAccount>,
     /// Locks after as many minutes without use; 0 is never.
     pub lock_minutes: u32,
     pub lock_with_screen: bool,
@@ -34,6 +43,7 @@ impl Default for Store {
     fn default() -> Self {
         Self {
             recent: Vec::new(),
+            accounts: Vec::new(),
             lock_minutes: 10,
             lock_with_screen: true,
             clear_seconds: 30,

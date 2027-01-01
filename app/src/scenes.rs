@@ -1,11 +1,14 @@
 //! Made-up states, for pictures: `tuna-passwords --snap out.png --scene entry`.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use adw::Shell;
+use adw::{Event, Shell};
+use tuna_accounts::{Answer, What, Zeroizing};
 
+use crate::accounts::{Accounts, Use};
 use crate::app::{Ask, NewKey, Over, Passwords, Place};
-use crate::store::{Recent, Store};
+use crate::store::{Recent, SavedAccount, Store};
 use tuna_vault::vault::{Field, Scope, Vault};
 
 pub const ALL: &[adw::Scene<Passwords>] = &[
@@ -56,6 +59,27 @@ pub const ALL: &[adw::Scene<Passwords>] = &[
         open(s);
         s.app.over = Some(Over::Shortcuts);
     }),
+    ("accounts", |s| {
+        s.app = with_accounts(true);
+        act(s, |app, ev| app.resume_accounts(ev));
+        act(s, |app, ev| app.end_flow(ev));
+    }),
+    ("sign-in", |s| {
+        s.app = with_accounts(false);
+        act(s, |app, ev| app.sign_in(0, ev));
+    }),
+    ("unlock-account", |s| {
+        s.app = with_accounts(true);
+        act(s, |app, ev| app.resume_accounts(ev));
+    }),
+    ("account", |s| account(s)),
+    ("login", |s| {
+        account(s);
+        act(s, |app, ev| app.see("one", "1", ev));
+        act(s, |app, ev| {
+            app.fetch("one", "1", What::Code, Use::Show, None, ev)
+        });
+    }),
     ("about", |s| {
         open(s);
         s.app.over = Some(Over::About);
@@ -80,6 +104,22 @@ fn locked(app: &mut Passwords) {
 fn open(s: &mut Shell<Passwords>) {
     s.app = Passwords::new(Store::default(), None);
     s.app.vault = Some(demo());
+}
+
+fn act(s: &mut Shell<Passwords>, f: impl FnOnce(&mut Passwords, &mut Event<'_>)) {
+    s.act(&mut adw::rune::Tx::default(), f);
+}
+
+/// A database and an account, both open.
+fn account(s: &mut Shell<Passwords>) {
+    s.app = with_accounts(true);
+    s.app.vault = Some(demo());
+    act(s, |app, ev| app.resume_accounts(ev));
+    act(s, |app, ev| app.unlock_account("one", ev));
+    act(s, |app, ev| {
+        let typed = vec![("password".to_owned(), Zeroizing::new("secret".to_owned()))];
+        app.answer_flow(Answer::Form(typed), ev);
+    });
 }
 
 fn entry(app: &mut Passwords) {
@@ -153,4 +193,25 @@ pub fn demo() -> Vault {
     }
     vault.path = PathBuf::from("/nowhere/Passwords.kdbx");
     vault
+}
+
+/// The app with accounts of a service that isn't there. What they keep stays in memory.
+pub(crate) fn with_accounts(saved: bool) -> Passwords {
+    use tuna_accounts::keep::InMemory;
+    use tuna_accounts::{Keep, made_up::MadeUp};
+    let keep = InMemory::default();
+    let mut store = Store::default();
+    if saved {
+        let _ = keep.put("session", b"alex@example.org");
+        store.accounts.push(SavedAccount {
+            id: "one".into(),
+            service: "made-up".into(),
+            name: "alex@example.org".into(),
+        });
+    }
+    let accounts = store.accounts.clone();
+    let mut app = Passwords::new(store, None);
+    let keeps = Box::new(move |_: &str| Box::new(keep.clone()) as Box<dyn Keep>);
+    app.accounts = Accounts::with(vec![Arc::new(MadeUp)], keeps, &accounts);
+    app
 }

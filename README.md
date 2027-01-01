@@ -36,6 +36,7 @@ Service, Steam's codes, and merging. Passkeys are shown, not used.
 | | |
 |---|---|
 | `app` | The window, on [rune-adwaita](https://github.com/hanthor/rune-adwaita) |
+| `crates/accounts` | What an account of a password service has to do, and where its session is kept. No service is in it yet |
 | `crates/vault` | Databases, one-time codes and the password generator, with no interface |
 | `data`, `flatpak` | The desktop files, and the package for FlatPark |
 

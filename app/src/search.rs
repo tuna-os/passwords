@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use adw::Handle;
 use gio::glib::{self, Variant, variant::ToVariant};
-use tuna_vault::EntryId;
+use tuna_accounts::Login;
 use tuna_vault::vault::Scope;
 
 use crate::app::{After, Passwords};
@@ -79,8 +79,8 @@ fn answer(handle: &Handle<Passwords>, method: &str, parameters: &Variant) -> Var
                 .flatten()
                 .unwrap_or_default();
             handle.update(move |app, ev| {
-                if let Some(id) = app.entry_of(&id) {
-                    app.follow_search(After::Entry(id), ev);
+                if let Some(place) = app.place_of(&id) {
+                    app.follow_search(place, ev);
                 }
             });
             handle.present();
@@ -109,34 +109,60 @@ fn ask<T: Send + 'static>(
     rx.recv_timeout(Duration::from_secs(2)).ok()
 }
 
+/// What a result is called, if it is of an account: a word, the account and the login.
+const LOGIN: &str = "login/";
+
 impl Passwords {
     /// The ids of the logins with all these words.
     pub(crate) fn found(&self, terms: &[String]) -> Vec<String> {
         let terms = terms.join(" ");
-        let Some(vault) = self.vault.as_ref().filter(|_| !terms.trim().is_empty()) else {
+        if terms.trim().is_empty() {
             return Vec::new();
-        };
-        let found = vault.list(Scope::All, &terms);
-        found.iter().take(MOST).map(|e| e.id.to_string()).collect()
+        }
+        let entries = self.vault.iter().flat_map(|v| v.list(Scope::All, &terms));
+        let entries = entries.map(|e| e.id.to_string());
+        let logins = self.accounts.open().flat_map(|held| {
+            let found = held.list(None, &terms).into_iter();
+            found.map(|l| format!("{LOGIN}{}/{}", held.saved.id, l.id))
+        });
+        entries.chain(logins).take(MOST).collect()
     }
 
     pub(crate) fn described(&self, ids: &[String]) -> Vec<HashMap<String, Variant>> {
         let all = self.vault.as_ref().map(|v| v.list(Scope::All, ""));
         let all = all.unwrap_or_default();
         let wanted = ids.iter().filter_map(|id| {
-            let entry = all.iter().find(|e| e.id.to_string() == *id)?;
+            let (title, username) = match self.login_of(id) {
+                Some((_, login)) => (&login.title, &login.username),
+                None => {
+                    let entry = all.iter().find(|e| e.id.to_string() == *id)?;
+                    (&entry.title, &entry.username)
+                }
+            };
             Some(HashMap::from([
                 ("id".to_owned(), id.to_variant()),
-                ("name".to_owned(), entry.title.to_variant()),
-                ("description".to_owned(), entry.username.to_variant()),
+                ("name".to_owned(), title.to_variant()),
+                ("description".to_owned(), username.to_variant()),
                 ("gicon".to_owned(), "dialog-password-symbolic".to_variant()),
             ]))
         });
         wanted.collect()
     }
 
-    fn entry_of(&self, id: &str) -> Option<EntryId> {
+    fn login_of(&self, id: &str) -> Option<(&str, &Login)> {
+        let (account, login) = id.strip_prefix(LOGIN)?.split_once('/')?;
+        let held = self.accounts.get(account)?;
+        let login = held.logins.iter().find(|l| l.id == login)?;
+        Some((&held.saved.id, login))
+    }
+
+    /// Where a result leads.
+    pub(crate) fn place_of(&self, id: &str) -> Option<After> {
+        if let Some((account, login)) = self.login_of(id) {
+            return Some(After::Login(account.to_owned(), login.id.clone()));
+        }
         let all = self.vault.as_ref()?.list(Scope::All, "");
-        all.iter().map(|e| e.id).find(|e| e.to_string() == id)
+        let id = all.iter().map(|e| e.id).find(|e| e.to_string() == id)?;
+        Some(After::Entry(id))
     }
 }

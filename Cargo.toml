@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["app", "crates/vault"]
+members = ["app", "crates/accounts", "crates/vault"]
 
 [workspace.package]
 edition = "2024"
@@ -10,6 +10,7 @@ repository = "https://github.com/tuna-os/passwords"
 
 [workspace.dependencies]
 adw = { package = "rune-adwaita", git = "https://github.com/hanthor/rune-adwaita", rev = "7e5f46aa4d616236f8d8e1597a269bf51a12256f" }
+tuna-accounts = { path = "crates/accounts" }
 tuna-vault = { path = "crates/vault" }
 
 [profile.dev]

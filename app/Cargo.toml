@@ -12,6 +12,7 @@ adw.workspace = true
 gio = "0.21"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tuna-accounts = { workspace = true, features = ["made-up"] }
 tuna-vault.workspace = true
 zeroize = "1"
 

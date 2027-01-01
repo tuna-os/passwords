@@ -307,3 +307,152 @@ fn the_overview_finds_logins_of_an_open_database_only() {
     app.click("lock");
     assert!(app.app().found(&terms).is_empty());
 }
+
+// Accounts, with a service that isn't there.
+
+fn type_in(app: &mut Tester<Passwords>, field: &str, text: &str) {
+    app.click(&format!("{field}-entry"));
+    app.type_text(text);
+}
+
+/// The app with an account that is unlocked, beside no database.
+fn with_account() -> Tester<Passwords> {
+    let mut app = Tester::new(crate::scenes::with_accounts(true), SIZE);
+    app.act(|app, ev| app.resume_accounts(ev));
+    assert!(
+        app.reads("Master Password"),
+        "the only account is asked for"
+    );
+    app.type_text("secret");
+    app.press(Key::Enter);
+    assert!(app.app().is_open() && app.reads("Codeberg"));
+    app
+}
+
+#[test]
+fn signing_in_goes_step_by_step_and_lasts() {
+    let mut app = Tester::new(crate::scenes::with_accounts(false), SIZE);
+    app.click("add-account");
+    app.click("flow-go");
+    assert!(!app.reads("Two-Step Sign-In") && app.app().accounts.held.is_empty());
+    app.type_text("me@example.org");
+    type_in(&mut app, "flow-password", "wrong");
+    app.click("flow-go");
+    assert!(app.reads("The password is wrong") && app.reads("me@example.org"));
+    app.type_text("secret");
+    app.click("flow-go");
+    assert!(app.reads("Two-Step Sign-In"));
+    app.type_text("000000");
+    app.press(Key::Enter);
+    assert!(app.reads("The code is wrong"));
+    app.type_text("123456");
+    app.press(Key::Enter);
+    assert!(app.app().over.is_none() && app.reads("Codeberg"));
+    let saved = &app.app().store.accounts;
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].name, "me@example.org");
+    assert!(!format!("{:?}", app.app().store).contains("secret"));
+
+    // It locks, and only the password is asked for again.
+    app.click("lock");
+    assert!(!app.app().is_open() && !app.reads("Codeberg"));
+    assert!(app.app().accounts.held[0].logins.is_empty());
+    let id = app.app().accounts.held[0].saved.id.clone();
+    app.click(&format!("account-{id}"));
+    assert!(!app.has("flow-address-entry"));
+    app.type_text("secret");
+    app.press(Key::Enter);
+    assert!(app.reads("Codeberg"));
+}
+
+#[test]
+fn another_way_to_sign_in_waits_and_giving_up_leaves_nothing() {
+    let mut app = Tester::new(crate::scenes::with_accounts(false), SIZE);
+    app.click("add-account");
+    app.click("flow-cancel");
+    assert!(app.app().over.is_none() && app.app().accounts.flow.is_none());
+    app.click("add-account");
+    app.click("other-device");
+    assert!(app.reads("Codeberg"));
+    assert_eq!(app.app().store.accounts.len(), 1);
+}
+
+#[test]
+fn a_login_shows_its_secrets_only_when_asked() {
+    let mut app = with_account();
+    app.click("login-one-1");
+    assert!(app.reads("https://codeberg.org") && !app.reads("made-up-password-1"));
+    app.click("show-password");
+    assert!(app.reads("made-up-password-1"));
+    app.click("show-password");
+    assert!(!app.reads("made-up-password-1"));
+    app.click("show-code");
+    assert!(app.reads("492 039"));
+    app.press(Key::Escape);
+    app.click("login-one-1");
+    assert!(!app.reads("492 039"));
+}
+
+#[test]
+fn a_login_can_ask_for_the_password_again() {
+    let mut app = with_account();
+    app.click("login-one-3");
+    app.click("show-password");
+    assert!(app.has("again-entry"));
+    app.type_text("wrong");
+    app.press(Key::Enter);
+    assert!(app.reads("The password is wrong"));
+    app.type_text("secret");
+    app.press(Key::Enter);
+    assert!(app.app().over.is_none() && app.reads("made-up-password-3"));
+}
+
+#[test]
+fn a_search_finds_what_is_open_elsewhere() {
+    let mut app = with_account();
+    app.act(|app, _| app.vault = Some(crate::scenes::demo()));
+    app.type_text("alex");
+    assert!(app.reads("Codeberg") && app.reads("Jellyfin") && !app.reads("Water Company"));
+    let found = app.app().found(&["codeberg".to_owned()]);
+    assert_eq!(found, ["login/one/1"]);
+    let told = app.app().described(&found);
+    assert_eq!(told[0]["name"].get::<String>().unwrap(), "Codeberg");
+    let place = app.app().place_of(&found[0]).unwrap();
+    app.act(|app, ev| app.follow_search(place, ev));
+    assert!(app.reads("https://codeberg.org"));
+
+    // Both are locked together, and then nothing is found.
+    app.click("lock");
+    assert!(app.app().vault.is_none() && !app.app().is_open());
+    assert!(app.app().found(&["alex".to_owned()]).is_empty());
+}
+
+#[test]
+fn an_edit_isnt_lost_to_an_account() {
+    let mut app = with_account();
+    app.act(|app, _| app.vault = Some(crate::scenes::demo()));
+    app.click("nav-all");
+    app.command('n');
+    app.type_text("x");
+    app.click("nav-account-one/Work");
+    assert!(matches!(app.app().ask, Some(Ask::Discard(_))));
+    app.click("response-yes");
+    assert!(app.reads("Codeberg") && !app.reads("Train Tickets"));
+}
+
+#[test]
+fn an_account_locks_when_not_used() {
+    let mut app = with_account();
+    app.app().unused_for(Duration::from_secs(11 * 60));
+    app.act(|app, ev| app.tick(ev));
+    assert!(!app.app().is_open());
+}
+
+#[test]
+fn signing_out_asks_and_forgets_the_account() {
+    let mut app = with_account();
+    app.act(|app, _| app.ask_sign_out("one"));
+    app.click("response-yes");
+    assert!(app.app().accounts.held.is_empty() && app.app().store.accounts.is_empty());
+    assert!(!app.app().is_open() && app.has("open"));
+}

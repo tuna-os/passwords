@@ -26,12 +26,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libglib2.0-dev libdbus-1-dev libwayland-dev \
             libxkbcommon-dev libfontconfig-dev libasound2-dev libssl-dev pkg-config cmake nasm \
-            adwaita-icon-theme desktop-file-utils appstream keepassxc
+            adwaita-icon-theme desktop-file-utils appstream keepassxc gnome-keyring dbus
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
         env:
           NEED_KEEPASSXC: 1
+      - name: Keep an account's session in GNOME's keyring
+        env:
+          NEED_KEYRING: 1
+        run: |
+          dbus-run-session -- sh -c 'printf test | gnome-keyring-daemon --unlock --components=secrets &&
+            cargo test -p tuna-accounts --locked --test keyring'
   build:
     strategy:
       matrix:

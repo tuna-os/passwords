@@ -9,7 +9,7 @@ license = "MIT"
 repository = "https://github.com/tuna-os/passwords"
 
 [workspace.dependencies]
-adw = { package = "rune-adwaita", git = "https://github.com/hanthor/rune-adwaita", rev = "8a28b8d8dec5177e1a2b6bd5312988487086dd14" }
+adw = { package = "rune-adwaita", git = "https://github.com/hanthor/rune-adwaita", rev = "7e5f46aa4d616236f8d8e1597a269bf51a12256f" }
 tuna-vault = { path = "crates/vault" }
 
 [profile.dev]

@@ -1253,7 +1253,7 @@ dependencies = [
 [[package]]
 name = "rune-adwaita"
 version = "0.1.0"
-source = "git+https://github.com/hanthor/rune-adwaita?rev=8a28b8d8dec5177e1a2b6bd5312988487086dd14#8a28b8d8dec5177e1a2b6bd5312988487086dd14"
+source = "git+https://github.com/hanthor/rune-adwaita?rev=7e5f46aa4d616236f8d8e1597a269bf51a12256f#7e5f46aa4d616236f8d8e1597a269bf51a12256f"
 dependencies = [
  "gio",
  "rune",
@@ -1271,7 +1271,7 @@ source = "git+https://github.com/anomalyco/rune?rev=fe9b5cfd5409a32d66958d3ecad4
 [[package]]
 name = "rune-blueprint"
 version = "0.1.0"
-source = "git+https://github.com/hanthor/rune-adwaita?rev=8a28b8d8dec5177e1a2b6bd5312988487086dd14#8a28b8d8dec5177e1a2b6bd5312988487086dd14"
+source = "git+https://github.com/hanthor/rune-adwaita?rev=7e5f46aa4d616236f8d8e1597a269bf51a12256f#7e5f46aa4d616236f8d8e1597a269bf51a12256f"
 dependencies = [
  "roxmltree",
 ]

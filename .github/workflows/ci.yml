@@ -1,16 +1,20 @@
 name: CI
 
-# Tests the code, builds the archives and the Flatpak, and uses that in its sandbox. A vX.Y.Z tag
-# publishes the archives, which FlatPark's package downloads.
+# Tests the code, builds the archives and the Flatpak, and uses that in its sandbox. Run by
+# hand on main with "Publish" on, it makes the release whose archives FlatPark's package downloads.
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish this version
+        type: boolean
+        default: false
 permissions: {}
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
@@ -95,7 +99,7 @@ jobs:
           name: passwords-flatpak-${{ matrix.runner }}
           path: flatpak-test
   release:
-    if: github.ref_type == 'tag'
+    if: inputs.publish && github.ref == 'refs/heads/main'
     needs: [test, build, flatpak]
     runs-on: ubuntu-24.04
     permissions:
@@ -112,12 +116,13 @@ jobs:
       - name: Put FlatPark's package together
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' app/Cargo.toml)
-          [ "$GITHUB_REF_NAME" = "v$version" ]
+          echo "VERSION=$version" >> "$GITHUB_ENV"
           scripts/flatpark-package.sh dist org.tunaos.Passwords
           tar czf dist/flatpark-package.tar.gz org.tunaos.Passwords
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz --verify-tag \
-            --title "Passwords ${GITHUB_REF_NAME#v}" --notes-file RELEASE.md
+          # It fails for a version that is out already.
+          gh release create "v$VERSION" dist/*.tar.gz --target "$GITHUB_SHA" \
+            --title "Passwords $VERSION" --notes-file RELEASE.md
